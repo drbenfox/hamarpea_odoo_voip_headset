@@ -8,11 +8,23 @@ import { registry } from "@web/core/registry";
 
 import { HeadsetController } from "./headset_controller";
 
+async function logAudioDevices(userAgent, stream) {
+    try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const input = stream?.getAudioTracks()[0]?.label || "unknown";
+        const sinkId = userAgent.remoteAudio?.sinkId || "default";
+        const output = devices.find((d) => d.kind === "audiooutput" && d.deviceId === sinkId)?.label || sinkId;
+        console.info(`[headset] audio in: ${input} | out: ${output}`);
+    } catch (e) {
+        console.warn("[headset] audio device lookup failed:", e.message);
+    }
+}
+
 // Mark sessions answered from anywhere (UI or headset): call.state stays "calling"
 // until the microphone is granted, and must not read as "still ringing".
 patch(UserAgent.prototype, {
     _onGetUserMediaSuccess(stream) {
-        rerouteAudio?.();
+        logAudioDevices(this, stream);
         return super._onGetUserMediaSuccess(...arguments);
     },
 
@@ -29,7 +41,6 @@ patch(UserAgent.prototype, {
     },
 });
 
-let rerouteAudio = null;
 let pokeHeadset = null;
 
 // UserAgent runs its SIP callbacks on the raw (non-reactive) object, so writes to
@@ -108,52 +119,7 @@ export const headsetService = {
                 }
             },
         };
-        let routedInput = null;
-        let headsetName = "";
-        const routeAudio = async () => {
-            if (!headsetName || !navigator.mediaDevices?.enumerateDevices) {
-                return;
-            }
-            try {
-                const key = headsetName.toLowerCase();
-                const devices = await navigator.mediaDevices.enumerateDevices();
-                const find = (kind) =>
-                    devices.find(
-                        (d) =>
-                            d.kind === kind &&
-                            !["default", "communications"].includes(d.deviceId) &&
-                            (d.label.toLowerCase().includes(key) || /yealink/i.test(d.label))
-                    );
-                const input = find("audioinput");
-                const output = find("audiooutput");
-                console.info(
-                    `[headset] audio in: ${input?.label ?? "not found"} | out: ${output?.label ?? "not found"} | labels visible: ${devices.some((d) => d.label)}`
-                );
-                if (input && (!userAgent.preferredInputDevice || userAgent.preferredInputDevice === routedInput)) {
-                    userAgent.preferredInputDevice = routedInput = input.deviceId;
-                }
-                if (output && userAgent.remoteAudio.setSinkId) {
-                    await userAgent.remoteAudio.setSinkId(output.deviceId);
-                }
-            } catch (e) {
-                console.warn("[headset] audio routing failed:", e.message);
-            }
-        };
-        rerouteAudio = routeAudio;
-        navigator.mediaDevices?.addEventListener?.("devicechange", routeAudio);
-        const controller = new HeadsetController(adapter, (s) => {
-            Object.assign(status, s);
-            if (s.connected) {
-                headsetName = s.name;
-                routeAudio();
-            } else {
-                headsetName = "";
-                if (routedInput && userAgent.preferredInputDevice === routedInput) {
-                    userAgent.preferredInputDevice = undefined;
-                }
-                routedInput = null;
-            }
-        });
+        const controller = new HeadsetController(adapter, (s) => Object.assign(status, s));
         let scheduled = false;
         let lastLogged = "";
         function onCallChange() {
