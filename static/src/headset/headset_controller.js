@@ -34,7 +34,7 @@ export class HeadsetController {
         if (!this.supported) {
             return;
         }
-        navigator.hid.addEventListener("connect", (e) => this.adopt(e.device));
+        navigator.hid.addEventListener("connect", () => this.adoptAll());
         navigator.hid.addEventListener("disconnect", (e) => {
             if (e.device === this.device || e.device.productId === this.device?.productId) {
                 this.release();
@@ -86,13 +86,9 @@ export class HeadsetController {
     }
 
     adopt(device) {
-        if (this.adopting) {
-            return this.adopting;
-        }
-        this.adopting = this._adopt(device).finally(() => {
-            this.adopting = null;
-        });
-        return this.adopting;
+        // Serialised, never dropped: the WH66's two HID interfaces connect back to back.
+        this.adoptQueue = (this.adoptQueue || Promise.resolve()).catch(() => {}).then(() => this._adopt(device));
+        return this.adoptQueue;
     }
 
     async _adopt(device) {
