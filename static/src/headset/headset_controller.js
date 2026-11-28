@@ -3,6 +3,7 @@ import { hasTelephony, profileFor, TELEPHONY_PAGE } from "./hid_profiles";
 const ANSWER_GUARD_MS = 800;
 const RETRY_OPEN_MS = 30000;
 
+const hex = (u8) => [...u8].map((b) => b.toString(16).padStart(2, "0")).join(" ");
 const rising = (cur, prev, role) => cur[role] && !prev[role];
 
 /**
@@ -84,7 +85,17 @@ export class HeadsetController {
         }
     }
 
-    async adopt(device) {
+    adopt(device) {
+        if (this.adopting) {
+            return this.adopting;
+        }
+        this.adopting = this._adopt(device).finally(() => {
+            this.adopting = null;
+        });
+        return this.adopting;
+    }
+
+    async _adopt(device) {
         if (this.device?.opened || !hasTelephony(device)) {
             return;
         }
@@ -142,6 +153,9 @@ export class HeadsetController {
     onInput(e) {
         try {
             const bytes = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength);
+            if (e.reportId !== 1) {
+                console.info(`[headset] in r${e.reportId} [${hex(bytes)}]`);
+            }
             for (const update of this.profile.decodeInput(e.reportId, bytes)) {
                 const prev = this.roles;
                 const cur = { ...prev, ...update };
@@ -204,6 +218,7 @@ export class HeadsetController {
             for (const { reportId, data } of reports) {
                 try {
                     await device.sendReport(reportId, data);
+                    console.info(`[headset] out r${reportId} [${hex(data)}] phase=${state.phase}`);
                 } catch (e) {
                     this.lastSent = null;
                     console.warn("[headset] send failed:", e.message);
