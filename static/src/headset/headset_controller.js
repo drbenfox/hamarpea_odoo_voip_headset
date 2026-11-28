@@ -123,6 +123,9 @@ export class HeadsetController {
     }
 
     release(notify = true) {
+        if (this.device) {
+            console.info(`[headset] disconnected: ${this.device.productName}`);
+        }
         if (this.device && this.handler) {
             this.device.removeEventListener("inputreport", this.handler);
         }
@@ -140,6 +143,7 @@ export class HeadsetController {
         if (this.retryTimer) {
             return;
         }
+        console.info(`[headset] will retry connecting in ${RETRY_OPEN_MS / 1000}s`);
         this.retryTimer = setTimeout(async () => {
             this.retryTimer = null;
             if (!this.device) {
@@ -169,34 +173,53 @@ export class HeadsetController {
 
     handleRoles(cur, prev) {
         const state = this.adapter.getCallState();
-        const answer = () => {
-            this.answerGuardUntil = Date.now() + ANSWER_GUARD_MS;
-            this.adapter.answer();
+        const act = (name, fn) => {
+            console.info(`[headset] action: ${name} (phase=${state.phase})`);
+            return fn();
         };
+        const skip = (why) => console.info(`[headset] ignored: ${why} (phase=${state.phase})`);
+        const pressed = (role) => rising(cur, prev, role);
         // Answer: whichever of "answer key" / "hook 0->1" comes first wins.
         if (state.phase === "ringing") {
-            if (rising(cur, prev, "answer") || rising(cur, prev, "hook")) {
-                return answer();
+            if (pressed("answer") || pressed("hook")) {
+                this.answerGuardUntil = Date.now() + ANSWER_GUARD_MS;
+                return act("answer", () => this.adapter.answer());
             }
-            if (rising(cur, prev, "reject")) {
-                return this.adapter.reject();
+            if (pressed("reject")) {
+                return act("reject", () => this.adapter.reject());
+            }
+            if (pressed("mute") || pressed("hold")) {
+                skip("mute/hold while ringing");
             }
             return;
         }
         if (state.phase !== "active") {
+            if (pressed("hook")) {
+                skip("off-hook with no Odoo call (local call on the base)");
+            } else if (pressed("mute") || pressed("hold")) {
+                skip("mute/hold with no call");
+            }
             return;
         }
         if (prev.hook && !cur.hook) {
-            return this.adapter.hangup();
+            return act("hang up", () => this.adapter.hangup());
         }
-        if (Date.now() < this.answerGuardUntil) {
-            return;
+        if (pressed("hook")) {
+            return skip("hook echo, call already active");
         }
-        if (state.ongoing && rising(cur, prev, "mute")) {
-            this.adapter.toggleMute();
-        }
-        if (state.ongoing && rising(cur, prev, "hold")) {
-            this.adapter.toggleHold();
+        if (pressed("mute") || pressed("hold")) {
+            if (Date.now() < this.answerGuardUntil) {
+                return skip("mute/hold right after answer");
+            }
+            if (!state.ongoing) {
+                return skip("mute/hold before the call is connected");
+            }
+            if (pressed("mute")) {
+                act("toggle mute", () => this.adapter.toggleMute());
+            }
+            if (pressed("hold")) {
+                act("toggle hold", () => this.adapter.toggleHold());
+            }
         }
     }
 
