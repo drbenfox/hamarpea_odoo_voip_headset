@@ -1,6 +1,6 @@
 {
     "name": "Hamarpea VoIP Headset (WebHID)",
-    "version": "18.0.1.0.2",
+    "version": "18.0.1.0.3",
     "summary": "Answer, reject, hang up, mute and hold Odoo VoIP calls from a USB/DECT headset over WebHID",
     "category": "Productivity",
     "author": "drbenfox@hamarpea",

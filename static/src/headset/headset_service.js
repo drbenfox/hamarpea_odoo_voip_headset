@@ -1,5 +1,6 @@
 import { reactive } from "@odoo/owl";
 
+import { CallService } from "@voip/core/call_service";
 import { UserAgent } from "@voip/core/user_agent_service";
 
 import { patch } from "@web/core/utils/patch";
@@ -29,6 +30,24 @@ patch(UserAgent.prototype, {
 });
 
 let rerouteAudio = null;
+let pokeHeadset = null;
+
+// UserAgent runs its SIP callbacks on the raw (non-reactive) object, so writes to
+// `session` there never notify observers. Re-sync explicitly after state-changing methods.
+function pokeAfter(proto, names) {
+    for (const name of names) {
+        const original = proto[name];
+        if (typeof original !== "function") {
+            continue;
+        }
+        proto[name] = function (...args) {
+            const result = original.apply(this, args);
+            pokeHeadset?.();
+            Promise.resolve(result).finally(() => pokeHeadset?.());
+            return result;
+        };
+    }
+}
 
 function deriveCallState(userAgent) {
     const session = userAgent.session;
@@ -46,6 +65,23 @@ function deriveCallState(userAgent) {
         ongoing: call.state === "ongoing",
     };
 }
+
+pokeAfter(UserAgent.prototype, [
+    "_onIncomingInvitation",
+    "_onIncomingInvitationCanceled",
+    "_onBye",
+    "_onReferAccepted",
+    "_onOutgoingInvitationAccepted",
+    "_onOutgoingInvitationRejected",
+    "_onGetUserMediaSuccess",
+    "_onGetUserMediaFailure",
+    "acceptIncomingCall",
+    "rejectIncomingCall",
+    "hangup",
+    "makeCall",
+    "setHold",
+]);
+pokeAfter(CallService.prototype, ["start", "end", "miss", "reject", "abort"]);
 
 export const headsetService = {
     dependencies: ["voip.user_agent"],
@@ -137,6 +173,7 @@ export const headsetService = {
                 });
             }
         }
+        pokeHeadset = onCallChange;
         onCallChange();
         controller.start().catch((e) => console.warn("[headset] start failed:", e));
         return { status, reconnect: () => controller.reconnect() };
