@@ -20,7 +20,6 @@ export class HeadsetController {
         this.profile = null;
         this.handler = null;
         this.raw = {};
-        this.teamsPrev = 0;
         this.profileRecords = [];
         this.lastSent = null;
         this.sendChain = Promise.resolve();
@@ -111,7 +110,6 @@ export class HeadsetController {
         this.device = device;
         this.profile = profileFor(device, this.profileRecords);
         this.raw = {};
-        this.teamsPrev = 0;
         this.lastSent = null;
         // Re-attach on every (re)open.
         this.handler = (e) => this.onInput(e);
@@ -119,7 +117,7 @@ export class HeadsetController {
         const st = this.profile.settings;
         console.info(`[headset] connected: ${device.productName} (${this.profile.name})`);
         console.info(
-            `[headset] profile ${this.profile.fromRecord ? "from Odoo" : "built-in default"}: answer=${st.answer_control} reject=${st.reject_control} mute=${st.mute_control} hold=${st.hold_control} ring_sound=${st.ring_with_sound} teams=${st.teams_button_action}`
+            `[headset] profile ${this.profile.fromRecord ? "from Odoo" : "built-in default"}: answer=${st.answer_control} reject=${st.reject_control} mute=${st.mute_control} hold=${st.hold_control} ring_sound=${st.ring_with_sound}`
         );
         this.onStatusChange({ connected: true, name: device.productName });
         this.sync();
@@ -164,10 +162,6 @@ export class HeadsetController {
                 console.info(`[headset] in r${e.reportId} [${hex(bytes)}]`);
             }
             for (const update of this.profile.decodeInput(e.reportId, bytes)) {
-                if ("teams" in update) {
-                    this.onTeams(update.teams);
-                    continue;
-                }
                 const prevRaw = this.raw;
                 this.raw = { ...prevRaw, ...update };
                 this.handleRoles(this.logical(this.raw), this.logical(prevRaw));
@@ -187,21 +181,6 @@ export class HeadsetController {
             mute: pick(c.mute),
             hold: pick(c.hold),
         };
-    }
-
-    onTeams(value) {
-        const pressed = value && !this.teamsPrev;
-        this.teamsPrev = value;
-        const action = this.profile.settings.teams_button_action;
-        if (!pressed) {
-            return;
-        }
-        if (action === "none") {
-            console.info("[headset] ignored: Teams button (no action configured)");
-            return;
-        }
-        console.info(`[headset] action: Teams button -> ${action}`);
-        this.adapter.teams?.(action);
     }
 
     handleRoles(cur, prev) {

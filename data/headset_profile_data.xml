@@ -23,6 +23,5 @@
         <field name="ring_with_sound" eval="True"/>
         <field name="has_keypad" eval="True"/>
         <field name="keypad_zero_value">1</field>
-        <field name="teams_button_action">none</field>
     </record>
 </odoo>

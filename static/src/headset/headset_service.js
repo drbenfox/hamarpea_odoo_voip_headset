@@ -69,7 +69,6 @@ const PROFILE_FIELDS = [
     "mute_control",
     "hold_control",
     "ring_with_sound",
-    "teams_button_action",
 ];
 
 async function loadProfiles(orm) {
@@ -82,8 +81,6 @@ async function loadProfiles(orm) {
         return [];
     }
 }
-
-let lastCall = null;
 
 function deriveCallState(userAgent) {
     const session = userAgent.session;
@@ -124,57 +121,15 @@ pokeAfter(UserAgent.prototype, [
 pokeAfter(CallService.prototype, ["start", "end", "miss", "reject", "abort"]);
 
 export const headsetService = {
-    dependencies: ["voip.user_agent", "orm", "action"],
-    start(env, { "voip.user_agent": userAgent, orm, action }) {
+    dependencies: ["voip.user_agent", "orm"],
+    start(env, { "voip.user_agent": userAgent, orm }) {
         const status = reactive({ supported: "hid" in navigator, connected: false, name: "" });
         if (!status.supported) {
             return { status };
         }
         const observed = reactive(userAgent, () => onCallChange());
         const adapter = {
-            getCallState() {
-                const call = observed.session?.call;
-                if (call) {
-                    lastCall = { partner: call.partner, phoneNumber: call.phoneNumber };
-                }
-                return deriveCallState(observed);
-            },
-            teams(kind) {
-                try {
-                    if (kind === "open_dialer") {
-                        userAgent.softphone.show();
-                        userAgent.softphone.openNumpad();
-                    } else if (kind === "open_record") {
-                        const { partner, phoneNumber } = lastCall || {};
-                        if (!partner?.id && !phoneNumber) {
-                            console.info("[headset] Teams: no current or last caller");
-                            return;
-                        }
-                        action.doAction({
-                            type: "ir.actions.act_window",
-                            res_model: "res.partner",
-                            res_id: partner?.id || false,
-                            views: [[false, "form"]],
-                            target: "new",
-                            context: partner?.id ? {} : { default_phone: phoneNumber },
-                        });
-                    } else if (kind === "callback_missed") {
-                        const missed = Object.values(userAgent.voip.calls || {})
-                            .filter((c) => c.direction === "incoming" && c.state === "missed")
-                            .sort((a, b) => b.id - a.id)[0];
-                        if (!missed) {
-                            console.info("[headset] Teams: no missed call to call back");
-                            return;
-                        }
-                        userAgent.makeCall({
-                            phone_number: missed.phoneNumber,
-                            partner: missed.partner,
-                        });
-                    }
-                } catch (e) {
-                    console.warn("[headset] Teams action failed:", e);
-                }
-            },
+            getCallState: () => deriveCallState(observed),
             answer: () => userAgent.acceptIncomingCall(),
             reject: () => userAgent.rejectIncomingCall(),
             hangup: () => userAgent.hangup(),

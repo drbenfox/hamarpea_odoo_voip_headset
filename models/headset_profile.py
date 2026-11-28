@@ -56,16 +56,6 @@ class HeadsetProfile(models.Model):
     dial_from_keypad = fields.Boolean(
         help="Collect digits typed on the base while idle and call on off-hook.",
     )
-    teams_button_action = fields.Selection(
-        [
-            ("none", "None"),
-            ("open_record", "Open caller's record"),
-            ("open_dialer", "Open dialer"),
-            ("callback_missed", "Call back last missed call"),
-        ],
-        default="none",
-        required=True,
-    )
     learned_map = fields.Json()
     notes = fields.Text()
 

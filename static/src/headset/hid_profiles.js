@@ -27,9 +27,6 @@ const WH66 = {
         return {
             name: this.name,
             decodeInput(reportId, bytes) {
-                if (reportId === 155) {
-                    return [{ teams: bytes[0] & 1 }];
-                }
                 if (reportId !== 2) {
                     return [];
                 }
@@ -175,7 +172,6 @@ const DEFAULTS = {
     mute_control: "phone_mute",
     hold_control: "flash",
     ring_with_sound: true,
-    teams_button_action: "none",
 };
 const WH66_DEFAULTS = { ...DEFAULTS, answer_control: "line_busy", reject_control: "button7" };
 
