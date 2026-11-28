@@ -1,0 +1,214 @@
+import { hasTelephony, profileFor, TELEPHONY_PAGE } from "./hid_profiles";
+
+const ANSWER_GUARD_MS = 800;
+const RETRY_OPEN_MS = 30000;
+
+const rising = (cur, prev, role) => cur[role] && !prev[role];
+
+/**
+ * Bridges a WebHID telephony headset and a call adapter:
+ *   adapter.getCallState() -> {phase: idle|ringing|active, muted, held, ongoing}
+ *   adapter.answer/reject/hangup/toggleMute/toggleHold()
+ * Odoo is the source of truth: output reports are always derived from getCallState().
+ */
+export class HeadsetController {
+    constructor(adapter, onStatusChange = () => {}) {
+        this.adapter = adapter;
+        this.onStatusChange = onStatusChange;
+        this.device = null;
+        this.profile = null;
+        this.handler = null;
+        this.roles = {};
+        this.lastSent = null;
+        this.sendChain = Promise.resolve();
+        this.answerGuardUntil = 0;
+        this.retryTimer = null;
+    }
+
+    get supported() {
+        return "hid" in navigator;
+    }
+
+    async start() {
+        if (!this.supported) {
+            return;
+        }
+        navigator.hid.addEventListener("connect", (e) => this.adopt(e.device));
+        navigator.hid.addEventListener("disconnect", (e) => {
+            if (e.device === this.device || e.device.productId === this.device?.productId) {
+                this.release();
+            }
+        });
+        await this.adoptAll();
+    }
+
+    async requestAccess() {
+        if (!this.supported) {
+            return;
+        }
+        try {
+            await navigator.hid.requestDevice({ filters: [{ usagePage: TELEPHONY_PAGE }] });
+        } catch (e) {
+            console.warn("[headset] requestDevice:", e.message);
+        }
+        await this.adoptAll();
+    }
+
+    async reconnect() {
+        if (!this.supported) {
+            return;
+        }
+        const old = this.device;
+        if (old) {
+            this.release(false);
+            this.onStatusChange({ connected: false, name: "" });
+            try {
+                await old.close();
+            } catch (e) {
+                console.warn("[headset] close:", e.message);
+            }
+        }
+        await this.adoptAll();
+        if (!this.device) {
+            await this.requestAccess();
+        }
+    }
+
+    async adoptAll() {
+        try {
+            for (const d of await navigator.hid.getDevices()) {
+                await this.adopt(d);
+            }
+        } catch (e) {
+            console.warn("[headset] getDevices:", e.message);
+        }
+    }
+
+    async adopt(device) {
+        if (this.device?.opened || !hasTelephony(device)) {
+            return;
+        }
+        try {
+            if (!device.opened) {
+                await device.open();
+            }
+        } catch (e) {
+            // Typically: already open in another tab. Retry later.
+            console.warn(`[headset] open failed for "${device.productName}":`, e.message);
+            this.scheduleRetry();
+            return;
+        }
+        this.release(false);
+        this.device = device;
+        this.profile = profileFor(device);
+        this.roles = {};
+        this.lastSent = null;
+        // Re-attach on every (re)open.
+        this.handler = (e) => this.onInput(e);
+        device.addEventListener("inputreport", this.handler);
+        console.info(`[headset] connected: ${device.productName} (${this.profile.name})`);
+        this.onStatusChange({ connected: true, name: device.productName });
+        this.sync();
+    }
+
+    release(notify = true) {
+        if (this.device && this.handler) {
+            this.device.removeEventListener("inputreport", this.handler);
+        }
+        this.device = null;
+        this.handler = null;
+        this.profile = null;
+        this.lastSent = null;
+        if (notify) {
+            this.onStatusChange({ connected: false, name: "" });
+            this.scheduleRetry();
+        }
+    }
+
+    scheduleRetry() {
+        if (this.retryTimer) {
+            return;
+        }
+        this.retryTimer = setTimeout(async () => {
+            this.retryTimer = null;
+            if (!this.device) {
+                await this.adoptAll();
+            }
+        }, RETRY_OPEN_MS);
+    }
+
+    // ---------- input ----------
+
+    onInput(e) {
+        try {
+            const bytes = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength);
+            for (const update of this.profile.decodeInput(e.reportId, bytes)) {
+                const prev = this.roles;
+                const cur = { ...prev, ...update };
+                this.roles = cur;
+                this.handleRoles(cur, prev);
+            }
+        } catch (err) {
+            console.warn("[headset] input error:", err);
+        }
+    }
+
+    handleRoles(cur, prev) {
+        const state = this.adapter.getCallState();
+        const answer = () => {
+            this.answerGuardUntil = Date.now() + ANSWER_GUARD_MS;
+            this.adapter.answer();
+        };
+        // Answer: whichever of "answer key" / "hook 0->1" comes first wins.
+        if (state.phase === "ringing") {
+            if (rising(cur, prev, "answer") || rising(cur, prev, "hook")) {
+                return answer();
+            }
+            if (rising(cur, prev, "reject")) {
+                return this.adapter.reject();
+            }
+            return;
+        }
+        if (state.phase !== "active") {
+            return;
+        }
+        if (prev.hook && !cur.hook) {
+            return this.adapter.hangup();
+        }
+        if (Date.now() < this.answerGuardUntil) {
+            return;
+        }
+        if (state.ongoing && rising(cur, prev, "mute")) {
+            this.adapter.toggleMute();
+        }
+        if (state.ongoing && rising(cur, prev, "hold")) {
+            this.adapter.toggleHold();
+        }
+    }
+
+    // ---------- output ----------
+
+    sync() {
+        if (!this.device?.opened) {
+            return;
+        }
+        const state = this.adapter.getCallState();
+        const reports = this.profile.encodeOutput(state);
+        const key = JSON.stringify(reports.map((r) => [r.reportId, [...r.data]]));
+        if (key === this.lastSent) {
+            return;
+        }
+        this.lastSent = key;
+        const device = this.device;
+        this.sendChain = this.sendChain.then(async () => {
+            for (const { reportId, data } of reports) {
+                try {
+                    await device.sendReport(reportId, data);
+                } catch (e) {
+                    this.lastSent = null;
+                    console.warn("[headset] send failed:", e.message);
+                }
+            }
+        });
+    }
+}

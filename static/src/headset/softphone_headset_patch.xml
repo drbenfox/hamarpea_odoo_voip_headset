@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<templates>
+    <t t-inherit="voip.Softphone" t-inherit-mode="extension">
+        <xpath expr="//button[hasclass('oi-close')]" position="before">
+            <button t-if="headsetStatus.supported"
+                    class="fa fa-fw fa-headphones btn h-100 px-2 shadow-none"
+                    t-att-class="headsetStatus.connected ? 'text-success' : 'text-danger'"
+                    t-att-title="headsetTitle"
+                    t-on-click="onClickHeadset"/>
+        </xpath>
+    </t>
+</templates>

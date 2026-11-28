@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WH66 HID Console</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#6b7385;--line:#e2e5eb;--acc:#2457d6;--ok:#1d8a4e;--warn:#b7791f;--bad:#c53030;}
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+  header{padding:14px 20px;background:var(--card);border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  header h1{font-size:16px;margin:0 12px 0 0}
+  .pill{padding:3px 10px;border-radius:99px;font-size:12px;background:#eef0f4;color:var(--muted)}
+  .pill.on{background:#e3f4ea;color:var(--ok)}
+  main{display:grid;grid-template-columns:380px 1fr;gap:16px;padding:16px 20px}
+  @media(max-width:900px){main{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:16px}
+  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:0 0 10px}
+  button{font:inherit;padding:6px 11px;border:1px solid var(--line);background:#fff;border-radius:7px;cursor:pointer}
+  button:hover{border-color:var(--acc)}
+  button.primary{background:var(--acc);color:#fff;border-color:var(--acc)}
+  button:disabled{opacity:.45;cursor:default}
+  .row{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+  .bits label{display:flex;gap:8px;align-items:center;padding:3px 0}
+  code,.mono{font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
+  .state{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px}
+  .state b{font-weight:600}
+  .lamp{display:inline-block;width:9px;height:9px;border-radius:50%;background:#cfd3dc;margin-right:6px;vertical-align:middle}
+  .lamp.on{background:var(--ok)} .lamp.ring{background:var(--warn);animation:bl 1s infinite}
+  @keyframes bl{50%{opacity:.25}}
+  #log{height:calc(100vh - 210px);min-height:360px;overflow:auto;background:#0f1320;color:#d6dbe6;border-radius:8px;padding:10px;white-space:pre-wrap}
+  #log .t{color:#7d8699} #log .in{color:#8fd4ff} #log .out{color:#ffd28a} #log .ev{color:#9be29b} #log .err{color:#ff8f8f} #log .sys{color:#b9a7ff}
+  ol.steps{margin:0;padding-left:20px} ol.steps li{margin:4px 0}
+  ol.steps li.done{color:var(--ok);text-decoration:line-through}
+  small{color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Yealink WH66 · HID console</h1>
+  <button class="primary" id="btnConnect">Connect headset</button>
+  <span class="pill" id="pillDev">not connected</span>
+  <span class="pill" id="pillSim">simulator off</span>
+  <label style="margin-left:auto"><input type="checkbox" id="optRaw" checked> show raw hex</label>
+  <label><input type="checkbox" id="optVol"> show volume reports</label>
+</header>
+
+<main>
+<div>
+  <div class="card">
+    <h2>Softphone simulator</h2>
+    <small>Behaves like the Odoo integration would: rings, answers on HOOK 0→1, toggles mute/hold on button presses, hangs up on HOOK 1→0.</small>
+    <div class="row" style="margin-top:10px">
+      <label><input type="checkbox" id="optSim" checked> simulator active</label>
+    </div>
+    <div class="row">
+      <button id="btnIncoming">📞 Incoming call</button>
+      <button id="btnOutgoing">↗ Outgoing (click-to-call)</button>
+      <button id="btnHangup">✖ Hang up from PC</button>
+    </div>
+    <div class="state" style="margin-top:10px">
+      <span>Call</span><b id="stCall"><span class="lamp"></span>idle</b>
+      <span>Muted</span><b id="stMute">no</b>
+      <span>On hold</span><b id="stHold">no</b>
+      <span>Last sent</span><b class="mono" id="stSent">—</b>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Manual output report 2</h2>
+    <div class="bits" id="bits"></div>
+    <div class="row">
+      <button id="btnSendBits">Send</button>
+      <span class="mono" id="bitsHex">[00 00]</span>
+    </div>
+    <div class="row">
+      <button data-preset="0x00">Idle 00</button>
+      <button data-preset="0x24">Ring 24</button>
+      <button data-preset="0x01">Off-hook 01</button>
+      <button data-preset="0x03">+Mute 03</button>
+      <button data-preset="0x09">+Hold 09</button>
+    </div>
+    <small>Manual sends bypass the simulator state.</small>
+  </div>
+
+  <div class="card">
+    <h2>Test checklist</h2>
+    <ol class="steps" id="steps">
+      <li data-k="ring">Incoming call → headset rings</li>
+      <li data-k="answer">Answer on headset/base → bit1 (0x97), PC replies 01</li>
+      <li data-k="mute">Mute on headset → MUTE press, hears "muted"</li>
+      <li data-k="hold">Hold on base → FLASH press</li>
+      <li data-k="end">Hang up on headset → HOOK 1→0</li>
+      <li data-k="reject">Incoming call, reject on base → bit6 (Button 7)</li>
+      <li data-k="out">Outgoing: click-to-call, or dial on base keypad → digits + HOOK 0→1</li>
+      <li data-k="teams">Teams button → report 155</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>Tools</h2>
+    <div class="row">
+      <button id="btnDump">Dump descriptors</button>
+      <button id="btnCopy">Copy log</button>
+      <button id="btnSave">Save log .txt</button>
+      <button id="btnClear">Clear</button>
+    </div>
+  </div>
+</div>
+
+<div>
+  <div class="card" style="margin-bottom:0">
+    <h2>Log</h2>
+    <div id="log" class="mono"></div>
+  </div>
+</div>
+</main>
+
+<script>
+const VID = 0x6993;
+const OUT_BITS = [
+  [0x01,'Off-hook LED (0x08/0x17)'],
+  [0x02,'Mute LED (0x08/0x09)'],
+  [0x04,'Ring LED (0x08/0x18)'],
+  [0x08,'Hold LED (0x08/0x20)'],
+  [0x10,'Microphone LED (0x08/0x21)'],
+  [0x20,'Ringer sound (0x0B/0x9E)'],
+];
+const $ = id => document.getElementById(id);
+const logEl = $('log');
+const lines = [];
+const attached = new WeakSet();
+let devices = [];          // all opened Yealink HIDDevices
+let tel = null;            // device with telephony collection (0x0B)
+let prev2 = 0, prev155 = 0;
+
+// ---------- logging ----------
+function ts(){ const d=new Date(); return d.toTimeString().slice(0,8)+'.'+String(d.getMilliseconds()).padStart(3,'0'); }
+function log(cls, msg){
+  const line = `${ts()}  ${msg}`;
+  lines.push(line);
+  const div = document.createElement('div');
+  div.innerHTML = `<span class="t">${ts()}</span>  <span class="${cls}"></span>`;
+  div.lastChild.textContent = msg;
+  logEl.appendChild(div);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+const hex = u8 => [...u8].map(b=>b.toString(16).padStart(2,'0')).join(' ');
+
+// ---------- device handling ----------
+function hasTelephony(d){ return d.collections.some(c => c.usagePage === 0x0B); }
+
+async function adopt(d){
+  if (d.vendorId !== VID) return;
+  try { if (!d.opened) await d.open(); }
+  catch(e){ log('err', `open failed "${d.productName}": ${e.message}`); return; }
+  if (!attached.has(d)) { d.addEventListener('inputreport', onInput); attached.add(d); }
+  if (!devices.includes(d)) devices.push(d);
+  if (hasTelephony(d)) tel = d;
+  const pages = d.collections.map(c=>'0x'+c.usagePage.toString(16)).join(',');
+  log('sys', `opened "${d.productName}" pages=[${pages}]${hasTelephony(d)?'  ← telephony':''}`);
+  refreshPills();
+}
+
+async function adoptAll(){
+  for (const d of await navigator.hid.getDevices()) await adopt(d);
+}
+
+function refreshPills(){
+  $('pillDev').textContent = tel ? `connected: ${tel.productName}` : 'not connected';
+  $('pillDev').className = 'pill' + (tel ? ' on' : '');
+  $('pillSim').textContent = $('optSim').checked ? 'simulator on' : 'simulator off';
+  $('pillSim').className = 'pill' + ($('optSim').checked ? ' on' : '');
+}
+
+$('btnConnect').onclick = async () => {
+  if (!('hid' in navigator)) { log('err','WebHID not available – use Chrome or Edge.'); return; }
+  try {
+    await navigator.hid.requestDevice({ filters: [{ vendorId: VID, usagePage: 0x0B }, { vendorId: VID }] });
+  } catch(e) { log('err', e.message); }
+  await adoptAll();
+};
+
+if ('hid' in navigator) {
+  navigator.hid.addEventListener('connect', e => { log('sys', `plugged in: "${e.device.productName}"`); adopt(e.device); });
+  navigator.hid.addEventListener('disconnect', e => {
+    log('sys', `unplugged: "${e.device.productName}"`);
+    devices = devices.filter(d => d !== e.device);
+    if (tel === e.device) tel = null;
+    refreshPills();
+  });
+  adoptAll();   // re-open previously permitted devices automatically on page load
+} else {
+  log('err','WebHID not available – open this page in Chrome or Edge.');
+}
+
+// ---------- sending ----------
+async function send(b0, why){
+  if (!tel) { log('err','no telephony device connected'); return; }
+  const data = new Uint8Array([b0 & 0xff, 0x00]);
+  try {
+    await tel.sendReport(2, data);
+    log('out', `SENT  r2 [${hex(data)}]  ${decodeOut(b0)}${why?'  ('+why+')':''}`);
+    $('stSent').textContent = `[${hex(data)}]`;
+  } catch(e){ log('err', `send failed: ${e.message}`); }
+}
+function decodeOut(b){
+  const n = OUT_BITS.filter(([m])=>b&m).map(([,l])=>l.split(' (')[0]);
+  return n.length ? n.join(' + ') : 'idle';
+}
+
+// ---------- decoding input ----------
+function onInput(e){
+  const u8 = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength);
+  const id = e.reportId;
+  const raw = $('optRaw').checked ? `[${hex(u8)}]` : '';
+
+  if (id === 2) {
+    // The base sometimes packs several report-2s into one packet: [d0 d1] [02 d0 d1] [02 d0 d1]...
+    const chunks = [[u8[0], u8[1] ?? 0]];
+    for (let i = 2; i + 3 <= u8.length && u8[i] === 2; i += 3) chunks.push([u8[i+1], u8[i+2]]);
+    if (chunks.length > 1) log('in', `IN    r2 ${raw}  (packed: ${chunks.length} reports)`);
+    for (const [a,b] of chunks) {
+      const v = a | (b << 8);
+      const f = {
+        HOOK: v&1, BUSY:(v>>1)&1, MUTE:(v>>2)&1, FLASH:(v>>3)&1,
+        REDIAL:(v>>4)&1, SPEED:(v>>5)&1, BTN7:(v>>6)&1, KEY:(v>>7)&0xF
+      };
+      const set = Object.entries(f).filter(([k,x])=>x && k!=='KEY').map(([k])=>k);
+      if (f.KEY) set.push(`KEY=${f.KEY} (${keyChar(f.KEY)})`);
+      log('in', `IN    r2 ${chunks.length>1?'  ↳ ':''}[${hex([a,b])}]  ${set.join(' ') || 'all zero'}`);
+      handleTelephony(v, prev2);
+      prev2 = v;
+    }
+    return;
+  }
+  if (id === 1) {
+    if (!$('optVol').checked) return;
+    const s = [u8[0]&1?'VOL+':'', u8[0]&2?'VOL-':''].filter(Boolean).join(' ') || 'release';
+    log('in', `IN    r1 ${raw}  ${s}`);
+    return;
+  }
+  if (id === 155) {
+    const b = u8[0] & 1;
+    log('in', `IN    r155 ${raw}  TEAMS=${b}`);
+    if (b && !prev155) { log('ev','EVENT Teams button pressed → custom action hook'); tick('teams'); }
+    prev155 = b;
+    return;
+  }
+  log('in', `IN    r${id} [${hex(u8)}]  (${e.device.productName})`);
+}
+
+// ---------- simulator (the Odoo logic) ----------
+const sim = { call:'idle', muted:false, held:false, ringTimer:null, digits:'' };
+// keypad array: 1..10 = digits 0..9; 11/12 assumed * / # (unverified)
+function keyChar(k){ return k>=1 && k<=10 ? String(k-1) : k===11 ? '*' : k===12 ? '#' : '?'; }
+function simOut(){
+  if (sim.call === 'ringing') return 0x24;
+  if (sim.call === 'active')  return 0x01 | (sim.muted?0x02:0) | (sim.held?0x08:0);
+  return 0x00;
+}
+function render(){
+  const lamp = sim.call==='ringing' ? 'ring' : sim.call==='active' ? 'on' : '';
+  $('stCall').innerHTML = `<span class="lamp ${lamp}"></span>${sim.call}`;
+  $('stMute').textContent = sim.muted ? 'YES' : 'no';
+  $('stHold').textContent = sim.held ? 'YES' : 'no';
+}
+function setCall(state, why){
+  sim.call = state;
+  if (state !== 'active') { sim.muted = false; sim.held = false; }
+  if (state === 'idle') sim.digits = '';
+  clearTimeout(sim.ringTimer);
+  if (state === 'ringing') sim.ringTimer = setTimeout(()=>{ if(sim.call==='ringing'){ log('ev','EVENT ring timeout (30 s) → missed call'); setCall('idle','missed'); } }, 30000);
+  render(); send(simOut(), why);
+}
+const rising = (v,p,bit) => ((v>>bit)&1) && !((p>>bit)&1);
+
+function handleTelephony(v, p){
+  if (!$('optSim').checked) return;
+  const hook = v&1, prevHook = p&1;
+
+  // hook state: act on CHANGE only
+  if (hook && !prevHook) {
+    if (sim.call === 'ringing') { log('ev','EVENT answered on headset'); tick('answer'); setCall('active','answer'); }
+    else if (sim.call === 'idle' && sim.digits) {
+      log('ev',`EVENT dial-out from base: ${sim.digits}  → Odoo would place this call`);
+      tick('out'); sim.digits=''; setCall('active','dial-out');
+    }
+    else if (sim.call === 'idle') { log('ev','EVENT headset went off-hook while idle (local call, no number)'); sim.call='active'; render(); }
+    else log('ev','EVENT hook echo 1 (already active)');
+    if (sim.call==='active' && $('steps').querySelector('[data-k=out]').dataset.pending) tick('out');
+  } else if (!hook && prevHook) {
+    if (sim.call !== 'idle') { log('ev','EVENT hung up on headset/base'); tick('end'); setCall('idle','hangup'); }
+  }
+
+  // momentary buttons: act on rising edge only
+  if (rising(v,p,2)) {
+    if (sim.call==='active') { sim.muted=!sim.muted; log('ev',`EVENT mute toggle → ${sim.muted?'MUTED':'unmuted'}`); tick('mute'); render(); send(simOut(),'mute'); }
+    else log('ev','EVENT mute pressed outside a call (ignored)');
+  }
+  if (rising(v,p,3)) {
+    if (sim.call==='active') { sim.held=!sim.held; log('ev',`EVENT flash → ${sim.held?'ON HOLD':'resumed'}`); tick('hold'); render(); send(simOut(),'hold'); }
+  }
+  // WH66 quirk: while ringing, ANSWER arrives as bit1 (0x0B/0x97) and REJECT as bit6 (Button 7)
+  if (rising(v,p,1)) {
+    if (sim.call==='ringing') { log('ev','EVENT answered (bit1 / 0x97)'); tick('answer'); setCall('active','answer'); }
+    else log('ev',`EVENT bit1 (0x97) pressed while ${sim.call}`);
+  }
+  if (rising(v,p,6)) {
+    if (sim.call==='ringing') { log('ev','EVENT rejected (bit6 / Button 7)'); tick('reject'); setCall('idle','reject'); }
+    else log('ev',`EVENT bit6 (Button 7) pressed while ${sim.call}`);
+  }
+  if (rising(v,p,4)) log('ev','EVENT redial pressed');
+  if (rising(v,p,5)) log('ev','EVENT speed-dial pressed');
+  const key = (v>>7)&0xF, pkey = (p>>7)&0xF;
+  if (key && key !== pkey) {
+    const c = keyChar(key);
+    if (sim.call==='active') log('ev',`EVENT keypad ${c} → would send DTMF`);
+    else { sim.digits += c; log('ev',`EVENT keypad ${c}  (buffer: ${sim.digits})`); }
+  }
+}
+
+$('btnIncoming').onclick = () => { if(!$('optSim').checked) return log('err','simulator off'); log('ev','SIM   incoming call'); tick('ring'); setCall('ringing','incoming'); };
+$('btnOutgoing').onclick = () => { if(!$('optSim').checked) return log('err','simulator off'); log('ev','SIM   outgoing click-to-call'); $('steps').querySelector('[data-k=out]').dataset.pending='1'; setCall('active','outgoing'); };
+$('btnHangup').onclick   = () => { log('ev','SIM   hang up from PC'); setCall('idle','pc hangup'); };
+$('optSim').onchange = refreshPills;
+
+// ---------- manual bits ----------
+const bitsEl = $('bits');
+OUT_BITS.forEach(([m,l]) => {
+  const lab = document.createElement('label');
+  lab.innerHTML = `<input type="checkbox" data-m="${m}"> <code>0x${m.toString(16).padStart(2,'0')}</code> ${l}`;
+  bitsEl.appendChild(lab);
+});
+function bitsVal(){ return [...bitsEl.querySelectorAll('input')].reduce((a,i)=>a|(i.checked?+i.dataset.m:0),0); }
+function setBits(v){ bitsEl.querySelectorAll('input').forEach(i=>i.checked=!!(v & +i.dataset.m)); updHex(); }
+function updHex(){ $('bitsHex').textContent = `[${bitsVal().toString(16).padStart(2,'0')} 00]`; }
+bitsEl.addEventListener('change', updHex);
+$('btnSendBits').onclick = () => send(bitsVal(),'manual');
+document.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => { const v=parseInt(b.dataset.preset); setBits(v); send(v,'manual'); });
+
+// ---------- checklist ----------
+function tick(k){ const li=$('steps').querySelector(`[data-k=${k}]`); if(li){ li.classList.add('done'); delete li.dataset.pending; } }
+$('steps').addEventListener('click', e => { if (e.target.tagName==='LI') e.target.classList.toggle('done'); });
+
+// ---------- tools ----------
+$('btnDump').onclick = () => {
+  if (!devices.length) return log('err','nothing connected');
+  for (const d of devices) {
+    log('sys', `=== "${d.productName}" vid=0x${d.vendorId.toString(16)} pid=0x${d.productId.toString(16)} ===`);
+    for (const c of d.collections) {
+      log('sys', `  collection page=0x${c.usagePage.toString(16)} usage=0x${c.usage.toString(16)}`);
+      for (const [kind, arr] of [['IN',c.inputReports],['OUT',c.outputReports],['FEAT',c.featureReports]])
+        for (const r of arr||[]) log('sys', `    ${kind} report ${r.reportId}: ${r.items.length} items`);
+    }
+  }
+};
+$('btnCopy').onclick = async () => { try { await navigator.clipboard.writeText(lines.join('\n')); log('sys','log copied to clipboard'); } catch(e){ log('err','copy failed: '+e.message); } };
+$('btnSave').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([lines.join('\n')], {type:'text/plain'}));
+  a.download = `wh66-log-${new Date().toISOString().slice(0,19).replace(/:/g,'')}.txt`;
+  a.click();
+};
+$('btnClear').onclick = () => { logEl.innerHTML=''; lines.length=0; };
+
+render(); refreshPills();
+log('sys','Ready. Click "Connect headset" (Chrome/Edge). Previously permitted devices reconnect automatically.');
+</script>
+</body>
+</html>
