@@ -66,6 +66,10 @@ function deriveCallState(userAgent) {
         return { phase: "idle" };
     }
     const { call } = session;
+    // The call record is finalised a moment before the session is cleared.
+    if (["aborted", "missed", "rejected", "terminated"].includes(call.state)) {
+        return { phase: "idle" };
+    }
     if (call.direction === "incoming" && call.state === "calling" && !session.headsetAnswered) {
         return { phase: "ringing" };
     }
