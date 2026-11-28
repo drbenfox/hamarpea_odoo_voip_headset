@@ -1,0 +1,3 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_headset_profile_user,access_headset_profile_user,model_hamarpea_voip_headset_profile,base.group_user,1,0,0,0
+access_headset_profile_system,access_headset_profile_system,model_hamarpea_voip_headset_profile,base.group_system,1,1,1,1

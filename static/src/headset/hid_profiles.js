@@ -23,7 +23,7 @@ export function keyChar(k) {
 const WH66 = {
     name: "Yealink WH66",
     matches: (d) => d.vendorId === 0x6993 && d.productId === 0xb02b,
-    build() {
+    build(device, settings) {
         return {
             name: this.name,
             decodeInput(reportId, bytes) {
@@ -42,10 +42,10 @@ const WH66 = {
                     const v = a | (b << 8);
                     return {
                         hook: v & 1,
-                        answer: (v >> 1) & 1,
+                        line_busy: (v >> 1) & 1,
                         mute: (v >> 2) & 1,
-                        hold: (v >> 3) & 1,
-                        reject: (v >> 6) & 1,
+                        flash: (v >> 3) & 1,
+                        button7: (v >> 6) & 1,
                         key: (v >> 7) & 0xf,
                     };
                 });
@@ -53,7 +53,7 @@ const WH66 = {
             encodeOutput({ phase, muted, held }) {
                 let b = 0x00;
                 if (phase === "ringing") {
-                    b = 0x24;
+                    b = settings.ring_with_sound ? 0x24 : 0x04;
                 } else if (phase === "active") {
                     b = 0x01 | (muted ? 0x02 : 0) | (held ? 0x08 : 0);
                 }
@@ -68,7 +68,7 @@ const WH66 = {
 const IN_ROLES = {
     [U(0x0b, 0x20)]: "hook",
     [U(0x0b, 0x2f)]: "mute",
-    [U(0x0b, 0x21)]: "hold",
+    [U(0x0b, 0x21)]: "flash",
 };
 const OUT_USAGES = {
     offHook: U(0x08, 0x17),
@@ -121,7 +121,7 @@ const readBit = (bytes, bit) => ((bytes[bit >> 3] ?? 0) >> (bit & 7)) & 1;
 const GENERIC = {
     name: "Generic USB telephony headset",
     matches: () => true,
-    build(device) {
+    build(device, settings) {
         const inputs = walkReports(device.collections, "inputReports");
         const outputs = walkReports(device.collections, "outputReports");
         return {
@@ -144,7 +144,7 @@ const GENERIC = {
                     offHook: phase === "active",
                     muteLed: phase === "active" && muted,
                     ringLed: phase === "ringing",
-                    ringer: phase === "ringing",
+                    ringer: phase === "ringing" && settings.ring_with_sound,
                     holdLed: phase === "active" && held,
                 };
                 const out = [];
@@ -169,7 +169,48 @@ const GENERIC = {
     },
 };
 
-export function profileFor(device) {
-    const def = [WH66, GENERIC].find((p) => p.matches(device));
-    return def.build(device);
+const DEFAULTS = {
+    answer_control: "hook",
+    reject_control: "none",
+    mute_control: "phone_mute",
+    hold_control: "flash",
+    ring_with_sound: true,
+    teams_button_action: "none",
+};
+const WH66_DEFAULTS = { ...DEFAULTS, answer_control: "line_busy", reject_control: "button7" };
+
+// Profile selection labels -> raw input names produced by decodeInput.
+const CONTROL_ROLE = {
+    hook: "hook",
+    line_busy: "line_busy",
+    button7: "button7",
+    flash: "flash",
+    phone_mute: "mute",
+    none: null,
+};
+
+export function profileFor(device, records = []) {
+    const layout = [WH66, GENERIC].find((p) => p.matches(device));
+    const record =
+        records.find((r) => r.vendor_id === device.vendorId && r.product_id === device.productId) ||
+        records.find((r) => !r.vendor_id && !r.product_id);
+    const settings = { ...(layout === WH66 ? WH66_DEFAULTS : DEFAULTS) };
+    for (const key of Object.keys(DEFAULTS)) {
+        if (record && record[key] !== undefined && (key === "ring_with_sound" || record[key])) {
+            settings[key] = record[key];
+        }
+    }
+    const built = layout.build(device, settings);
+    return {
+        ...built,
+        name: record?.name || built.name,
+        fromRecord: Boolean(record),
+        settings,
+        controls: {
+            answer: CONTROL_ROLE[settings.answer_control],
+            reject: CONTROL_ROLE[settings.reject_control],
+            mute: CONTROL_ROLE[settings.mute_control],
+            hold: CONTROL_ROLE[settings.hold_control],
+        },
+    };
 }

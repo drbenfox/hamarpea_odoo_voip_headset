@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <record id="headset_profile_generic" model="hamarpea.voip.headset.profile">
+        <field name="name">Generic USB telephony headset</field>
+        <field name="sequence">100</field>
+        <field name="answer_control">hook</field>
+        <field name="reject_control">none</field>
+        <field name="mute_control">phone_mute</field>
+        <field name="hold_control">flash</field>
+        <field name="ring_with_sound" eval="True"/>
+        <field name="notes">Fallback for any telephony headset without its own profile.</field>
+    </record>
+    <record id="headset_profile_wh66" model="hamarpea.voip.headset.profile">
+        <field name="name">Yealink WH66</field>
+        <field name="sequence">10</field>
+        <field name="vendor_id">27027</field>
+        <field name="product_id">45099</field>
+        <field name="product_name">Yealink WH66</field>
+        <field name="answer_control">line_busy</field>
+        <field name="reject_control">button7</field>
+        <field name="mute_control">phone_mute</field>
+        <field name="hold_control">flash</field>
+        <field name="ring_with_sound" eval="True"/>
+        <field name="has_keypad" eval="True"/>
+        <field name="keypad_zero_value">1</field>
+        <field name="teams_button_action">none</field>
+    </record>
+</odoo>

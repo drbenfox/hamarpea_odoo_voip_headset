@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="headset_profile_view_list" model="ir.ui.view">
+        <field name="name">hamarpea.voip.headset.profile.list</field>
+        <field name="model">hamarpea.voip.headset.profile</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="sequence" widget="handle"/>
+                <field name="name"/>
+                <field name="device_summary"/>
+                <field name="teams_button_action"/>
+                <field name="active" column_invisible="True"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="headset_profile_view_form" model="ir.ui.view">
+        <field name="name">hamarpea.voip.headset.profile.form</field>
+        <field name="model">hamarpea.voip.headset.profile</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <widget name="web_ribbon" title="Archived" bg_color="text-bg-danger" invisible="active"/>
+                    <group>
+                        <field name="name"/>
+                        <field name="device_summary" string="Device" invisible="not device_summary"/>
+                        <field name="active" invisible="1"/>
+                        <field name="vendor_id" invisible="1"/>
+                        <field name="product_id" invisible="1"/>
+                        <field name="product_name" invisible="1"/>
+                    </group>
+                    <group string="Buttons">
+                        <field name="answer_control"/>
+                        <field name="reject_control"/>
+                        <field name="mute_control"/>
+                        <field name="hold_control"/>
+                        <field name="teams_button_action"/>
+                    </group>
+                    <group string="Behaviour">
+                        <field name="ring_with_sound"/>
+                        <field name="has_keypad"/>
+                        <field name="dial_from_keypad" invisible="not has_keypad"/>
+                        <field name="keypad_zero_value" invisible="not has_keypad" groups="base.group_no_one"/>
+                    </group>
+                    <field name="notes" placeholder="Notes"/>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="headset_profile_action" model="ir.actions.act_window">
+        <field name="name">Headset Profiles</field>
+        <field name="res_model">hamarpea.voip.headset.profile</field>
+        <field name="view_mode">list,form</field>
+    </record>
+
+    <menuitem id="headset_profile_menu"
+              name="Headset Profiles"
+              parent="phone_validation.phone_menu_main"
+              action="headset_profile_action"
+              sequence="20"
+              groups="base.group_system"/>
+</odoo>
