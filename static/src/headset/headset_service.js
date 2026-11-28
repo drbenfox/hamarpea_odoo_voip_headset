@@ -10,6 +10,16 @@ import { HeadsetController } from "./headset_controller";
 // Mark sessions answered from anywhere (UI or headset): call.state stays "calling"
 // until the microphone is granted, and must not read as "still ringing".
 patch(UserAgent.prototype, {
+    _onGetUserMediaSuccess(stream) {
+        rerouteAudio?.();
+        return super._onGetUserMediaSuccess(...arguments);
+    },
+
+    async _onIncomingInvitation(inviteSession) {
+        console.info(`[headset] incoming invite (session already present: ${Boolean(this.session)})`);
+        return super._onIncomingInvitation(...arguments);
+    },
+
     async acceptIncomingCall() {
         if (this.session) {
             this.session.headsetAnswered = true;
@@ -17,6 +27,8 @@ patch(UserAgent.prototype, {
         return super.acceptIncomingCall(...arguments);
     },
 });
+
+let rerouteAudio = null;
 
 function deriveCallState(userAgent) {
     const session = userAgent.session;
@@ -60,11 +72,63 @@ export const headsetService = {
                 }
             },
         };
-        const controller = new HeadsetController(adapter, (s) => Object.assign(status, s));
+        let routedInput = null;
+        let headsetName = "";
+        const routeAudio = async () => {
+            if (!headsetName || !navigator.mediaDevices?.enumerateDevices) {
+                return;
+            }
+            try {
+                const key = headsetName.toLowerCase();
+                const devices = await navigator.mediaDevices.enumerateDevices();
+                const find = (kind) =>
+                    devices.find(
+                        (d) =>
+                            d.kind === kind &&
+                            !["default", "communications"].includes(d.deviceId) &&
+                            (d.label.toLowerCase().includes(key) || /yealink/i.test(d.label))
+                    );
+                const input = find("audioinput");
+                const output = find("audiooutput");
+                console.info(
+                    `[headset] audio in: ${input?.label ?? "not found"} | out: ${output?.label ?? "not found"} | labels visible: ${devices.some((d) => d.label)}`
+                );
+                if (input && (!userAgent.preferredInputDevice || userAgent.preferredInputDevice === routedInput)) {
+                    userAgent.preferredInputDevice = routedInput = input.deviceId;
+                }
+                if (output && userAgent.remoteAudio.setSinkId) {
+                    await userAgent.remoteAudio.setSinkId(output.deviceId);
+                }
+            } catch (e) {
+                console.warn("[headset] audio routing failed:", e.message);
+            }
+        };
+        rerouteAudio = routeAudio;
+        navigator.mediaDevices?.addEventListener?.("devicechange", routeAudio);
+        const controller = new HeadsetController(adapter, (s) => {
+            Object.assign(status, s);
+            if (s.connected) {
+                headsetName = s.name;
+                routeAudio();
+            } else {
+                headsetName = "";
+                if (routedInput && userAgent.preferredInputDevice === routedInput) {
+                    userAgent.preferredInputDevice = undefined;
+                }
+                routedInput = null;
+            }
+        });
         let scheduled = false;
+        let lastLogged = "";
         function onCallChange() {
             // Reading through `observed` re-subscribes; sending is coalesced per tick.
-            adapter.getCallState();
+            const state = adapter.getCallState();
+            const call = observed.session?.call;
+            const snapshot = `phase=${state.phase} session=${Boolean(observed.session)} dir=${call?.direction} state=${call?.state}`;
+            if (snapshot !== lastLogged) {
+                lastLogged = snapshot;
+                console.info(`[headset] call state: ${snapshot}`);
+            }
             if (!scheduled) {
                 scheduled = true;
                 queueMicrotask(() => {
