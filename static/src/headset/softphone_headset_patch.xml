@@ -9,6 +9,12 @@
                     t-on-click="onClickHeadset">
                 <i class="fa fa-headphones" t-att-class="headsetStatus.connected ? 'text-success' : 'text-danger'"/>
             </button>
+            <button t-if="headsetStatus.supported"
+                    class="btn p-0 me-1 text-white opacity-75 opacity-100-hover shadow-none"
+                    title="Headset setup help (copies the Chrome microphone settings address)"
+                    t-on-click="onClickHeadsetHelp">
+                <i class="fa fa-question-circle"/>
+            </button>
         </xpath>
     </t>
 </templates>
